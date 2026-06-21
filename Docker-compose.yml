@@ -1,0 +1,75 @@
+version: '3.8'
+services:
+  db:
+    image: mysql:8.0
+    container_name: books_db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root_password
+      MYSQL_DATABASE: books_db
+    ports:
+      - "3307:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - book_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  book-service:
+    build: ./book_service
+    container_name: book_service
+    ports:
+    - "8000:8000"
+    environment:
+      - DATABASE_URL=mysql+pymysql://root:root_password@db:3306/books_db
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - book_network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.book-service.rule=PathPrefix(`/books`)"
+      - "traefik.http.services.book-service.loadbalancer.server.port=8000"
+
+  graphql-service:
+    build: ./graphql_service
+    container_name: book_graphql
+    environment:
+      - DATABASE_URL=mysql+pymysql://root:root_password@db:3306/books_db
+    depends_on:
+      - db
+    ports:
+      - "8002:8002"
+    networks:
+      - book_network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.graphql-service.rule=PathPrefix(`/graphql`)"
+      - "traefik.http.services.graphql-service.loadbalancer.server.port=8002"
+
+  api-gateway:
+    image: traefik:v2.10
+    container_name: book_gateway
+    command:
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "80:80"
+      - "8080:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - book_network
+
+volumes:
+  db_data:
+networks:
+  book_network:
+    driver: bridge
